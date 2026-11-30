@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { useToast } from "@/components/admin/Toast";
 import ConfirmDialog from "@/components/admin/ConfirmDialog";
 
@@ -38,11 +38,27 @@ const BLANK_FORM = {
   min_threshold: "",
 };
 
+type SortKey = "name" | "qty" | "date";
+
+function formatDate(dateStr: string | null | undefined): string {
+  if (!dateStr) return "—";
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return "—";
+  const diff = Math.floor((Date.now() - d.getTime()) / 86400000);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  if (diff < 7) return `${diff}d ago`;
+  if (diff < 30) return `${Math.floor(diff / 7)}w ago`;
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
 export default function StockPage() {
   const { toast } = useToast();
   const [items, setItems] = useState<StockItem[]>([]);
   const [lowStockCount, setLowStockCount] = useState(0);
   const [filterCat, setFilterCat] = useState("All");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState<SortKey>("name");
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState(BLANK_FORM);
   const [deletingItem, setDeletingItem] = useState<StockItem | null>(null);
@@ -50,6 +66,10 @@ export default function StockPage() {
   // Restock: show inline "+N units" input
   const [restockingId, setRestockingId] = useState<number | null>(null);
   const [restockQty, setRestockQty] = useState("");
+
+  // Direct quantity set
+  const [editQtyId, setEditQtyId] = useState<number | null>(null);
+  const [editQtyVal, setEditQtyVal] = useState("");
 
   // Edit min threshold inline
   const [editThreshId, setEditThreshId] = useState<number | null>(null);
@@ -68,14 +88,56 @@ export default function StockPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  // Categories that actually exist in stock, for filter tabs
-  const presentCategories = ["All", ...STOCK_CATEGORIES.filter((c) =>
-    items.some((i) => i.category === c)
-  )];
+  // Categories that actually have items, for filter tabs
+  const presentCategories = useMemo(() =>
+    ["All", ...STOCK_CATEGORIES.filter((c) => items.some((i) => i.category === c))],
+    [items]
+  );
 
-  const filtered = filterCat === "All"
-    ? items
-    : items.filter((i) => i.category === filterCat);
+  // Filtered + sorted items
+  const displayItems = useMemo(() => {
+    let result =
+      filterCat === "Low Stock"
+        ? items.filter((i) => i.quantity <= i.min_threshold)
+        : filterCat === "All"
+        ? items
+        : items.filter((i) => i.category === filterCat);
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      result = result.filter((i) => i.product_name.toLowerCase().includes(q));
+    }
+
+    return [...result].sort((a, b) => {
+      if (sortBy === "qty") return a.quantity - b.quantity;
+      if (sortBy === "date") {
+        const da = a.last_restocked ? new Date(a.last_restocked).getTime() : 0;
+        const db = b.last_restocked ? new Date(b.last_restocked).getTime() : 0;
+        return da - db;
+      }
+      return a.product_name.localeCompare(b.product_name);
+    });
+  }, [items, filterCat, searchQuery, sortBy]);
+
+  const exportCSV = () => {
+    const header = ["Product", "Category", "Quantity", "Min Alert", "Status", "Last Updated"];
+    const rows = displayItems.map((i) => [
+      i.product_name,
+      i.category,
+      i.quantity,
+      i.min_threshold,
+      i.quantity <= i.min_threshold ? "Low Stock" : "In Stock",
+      formatDate(i.last_restocked),
+    ]);
+    const csv = [header, ...rows].map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `inventory-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const addItem = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -113,6 +175,23 @@ export default function StockPage() {
     });
     if (res.ok) load();
     else toast("Failed to update", "error");
+  };
+
+  const saveQty = async (item: StockItem) => {
+    const val = parseInt(editQtyVal);
+    if (isNaN(val) || val < 0) { toast("Enter a valid quantity", "error"); return; }
+    const res = await fetch("/api/stock", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: item.id, quantity: val }),
+    });
+    if (res.ok) {
+      toast("Quantity updated");
+      setEditQtyId(null);
+      load();
+    } else {
+      toast("Failed to update quantity", "error");
+    }
   };
 
   const restock = async (item: StockItem) => {
@@ -252,15 +331,60 @@ export default function StockPage() {
         </div>
       )}
 
-      {/* Top bar */}
-      <div className="flex flex-wrap gap-3 items-center">
+      {/* Top bar: search + sort + actions */}
+      <div className="flex flex-wrap gap-2 items-center">
         <button
           onClick={() => { setShowAdd(!showAdd); setForm(BLANK_FORM); }}
-          className="px-4 py-2 bg-gold text-white rounded-lg text-sm font-medium hover:bg-gold/90 transition-colors"
+          className="px-4 py-2 bg-gold text-white rounded-lg text-sm font-medium hover:bg-gold/90 transition-colors flex-shrink-0"
         >
           + Add Product
         </button>
-        <span className="text-sm text-gray-400 ml-auto">{filtered.length} product{filtered.length !== 1 ? "s" : ""}</span>
+
+        {/* Search */}
+        <div className="relative flex-1 min-w-[180px]">
+          <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+          </svg>
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search products…"
+            className="w-full pl-8 pr-8 py-2 rounded-lg border border-gray-200 text-sm focus:border-gold outline-none"
+          />
+          {searchQuery && (
+            <button onClick={() => setSearchQuery("")} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                <path d="M18 6 6 18M6 6l12 12"/>
+              </svg>
+            </button>
+          )}
+        </div>
+
+        {/* Sort */}
+        <select
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as SortKey)}
+          className="px-3 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 focus:border-gold outline-none bg-white flex-shrink-0"
+        >
+          <option value="name">Sort: Name A→Z</option>
+          <option value="qty">Sort: Qty low first</option>
+          <option value="date">Sort: Oldest update</option>
+        </select>
+
+        {/* Export */}
+        <button
+          onClick={exportCSV}
+          title="Export current view as CSV"
+          className="px-3 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50 hover:border-gray-300 flex items-center gap-1.5 flex-shrink-0"
+        >
+          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 16v-8m0 8-3-3m3 3 3-3M4 20h16"/>
+          </svg>
+          Export
+        </button>
+
+        <span className="text-sm text-gray-400 ml-auto">{displayItems.length} product{displayItems.length !== 1 ? "s" : ""}</span>
       </div>
 
       {/* Add form */}
@@ -348,19 +472,19 @@ export default function StockPage() {
                 <th className="px-5 py-3">Quantity</th>
                 <th className="px-5 py-3">Min Alert</th>
                 <th className="px-5 py-3">Status</th>
+                <th className="px-5 py-3">Last Updated</th>
                 <th className="px-5 py-3">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-50">
-              {(filterCat === "Low Stock"
-                ? items.filter((i) => i.quantity <= i.min_threshold)
-                : filtered
-              ).length === 0 ? (
+              {displayItems.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-12 text-center text-gray-400 text-sm">No products found</td>
+                  <td colSpan={7} className="px-5 py-12 text-center text-gray-400 text-sm">
+                    {searchQuery ? `No products matching "${searchQuery}"` : "No products found"}
+                  </td>
                 </tr>
               ) : (
-                (filterCat === "Low Stock" ? items.filter((i) => i.quantity <= i.min_threshold) : filtered).map((item) => {
+                displayItems.map((item) => {
                   const isLow = item.quantity <= item.min_threshold;
                   return (
                     <tr key={item.id} className={`hover:bg-gray-50/50 ${isLow ? "bg-red-50/40" : ""}`}>
@@ -383,6 +507,20 @@ export default function StockPage() {
                             <button onClick={() => restock(item)} className="text-xs bg-green-100 text-green-700 px-2 py-1 rounded hover:bg-green-200">Save</button>
                             <button onClick={() => { setRestockingId(null); setRestockQty(""); }} className="text-xs text-gray-400 hover:text-gray-600">✕</button>
                           </div>
+                        ) : editQtyId === item.id ? (
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={0}
+                              autoFocus
+                              value={editQtyVal}
+                              onChange={(e) => setEditQtyVal(e.target.value)}
+                              onKeyDown={(e) => { if (e.key === "Enter") saveQty(item); if (e.key === "Escape") setEditQtyId(null); }}
+                              className="w-16 px-2 py-1 rounded border border-gray-300 text-sm text-center"
+                            />
+                            <button onClick={() => saveQty(item)} className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded">✓</button>
+                            <button onClick={() => setEditQtyId(null)} className="text-xs text-gray-400">✕</button>
+                          </div>
                         ) : (
                           <div className="flex items-center gap-2">
                             <button
@@ -393,9 +531,13 @@ export default function StockPage() {
                             >
                               −
                             </button>
-                            <span className={`font-semibold text-sm w-8 text-center ${isLow ? "text-red-600" : "text-charcoal"}`}>
+                            <button
+                              onClick={() => { setEditQtyId(item.id); setEditQtyVal(String(item.quantity)); }}
+                              title="Click to set exact quantity"
+                              className={`font-semibold text-sm w-8 text-center hover:underline hover:text-gold ${isLow ? "text-red-600" : "text-charcoal"}`}
+                            >
                               {item.quantity}
-                            </span>
+                            </button>
                           </div>
                         )}
                       </td>
@@ -429,6 +571,7 @@ export default function StockPage() {
                           {isLow ? "Low Stock" : "In Stock"}
                         </span>
                       </td>
+                      <td className="px-5 py-3.5 text-xs text-gray-400">{formatDate(item.last_restocked)}</td>
                       <td className="px-5 py-3.5">
                         <div className="flex gap-1">
                           <button
@@ -462,15 +605,12 @@ export default function StockPage() {
 
       {/* Mobile cards */}
       <div className="md:hidden space-y-3">
-        {(filterCat === "Low Stock"
-          ? items.filter((i) => i.quantity <= i.min_threshold)
-          : filtered
-        ).length === 0 ? (
+        {displayItems.length === 0 ? (
           <div className="bg-white rounded-xl border border-gray-100 shadow-sm px-4 py-12 text-center text-gray-400 text-sm">
-            No products found
+            {searchQuery ? `No products matching "${searchQuery}"` : "No products found"}
           </div>
         ) : (
-          (filterCat === "Low Stock" ? items.filter((i) => i.quantity <= i.min_threshold) : filtered).map((item) => {
+          displayItems.map((item) => {
             const isLow = item.quantity <= item.min_threshold;
             return (
               <div key={item.id} className={`bg-white rounded-xl border shadow-sm p-4 ${isLow ? "border-red-200" : "border-gray-100"}`}>
@@ -495,7 +635,7 @@ export default function StockPage() {
                   </div>
                 </div>
 
-                {/* Quantity row */}
+                {/* Quantity + threshold row */}
                 <div className="flex items-center gap-3 mb-3">
                   <div className="flex items-center gap-1.5">
                     <span className="text-xs text-gray-500">Qty:</span>
@@ -506,9 +646,29 @@ export default function StockPage() {
                     >
                       −
                     </button>
-                    <span className={`font-semibold text-sm w-7 text-center ${isLow ? "text-red-600" : "text-charcoal"}`}>
-                      {item.quantity}
-                    </span>
+                    {editQtyId === item.id ? (
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={0}
+                          autoFocus
+                          value={editQtyVal}
+                          onChange={(e) => setEditQtyVal(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === "Enter") saveQty(item); if (e.key === "Escape") setEditQtyId(null); }}
+                          className="w-14 px-2 py-1 rounded border border-gray-300 text-sm text-center"
+                        />
+                        <button onClick={() => saveQty(item)} className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded">✓</button>
+                        <button onClick={() => setEditQtyId(null)} className="text-xs text-gray-400">✕</button>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => { setEditQtyId(item.id); setEditQtyVal(String(item.quantity)); }}
+                        title="Tap to set quantity"
+                        className={`font-semibold text-sm w-7 text-center hover:text-gold ${isLow ? "text-red-600" : "text-charcoal"}`}
+                      >
+                        {item.quantity}
+                      </button>
+                    )}
                   </div>
                   <div className="text-xs text-gray-400 ml-1">
                     Min: <button
@@ -516,9 +676,10 @@ export default function StockPage() {
                       className="text-gray-600 hover:text-gold underline"
                     >{item.min_threshold}</button>
                   </div>
+                  <div className="ml-auto text-xs text-gray-400">{formatDate(item.last_restocked)}</div>
                 </div>
 
-                {/* Restock row */}
+                {/* Restock / threshold edit / action row */}
                 {restockingId === item.id ? (
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-gray-500">Add units:</span>
