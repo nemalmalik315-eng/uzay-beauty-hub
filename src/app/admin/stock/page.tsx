@@ -55,6 +55,10 @@ export default function StockPage() {
   const [editThreshId, setEditThreshId] = useState<number | null>(null);
   const [editThreshVal, setEditThreshVal] = useState("");
 
+  // Edit product name / category modal
+  const [editingItem, setEditingItem] = useState<StockItem | null>(null);
+  const [editForm, setEditForm] = useState({ product_name: "", category: STOCK_CATEGORIES[0], min_threshold: "" });
+
   const load = useCallback(async () => {
     const res = await fetch("/api/stock");
     const data = await res.json();
@@ -157,8 +161,69 @@ export default function StockPage() {
     }
   };
 
+  const openEdit = (item: StockItem) => {
+    setEditingItem(item);
+    setEditForm({ product_name: item.product_name, category: item.category, min_threshold: String(item.min_threshold) });
+  };
+
+  const saveEdit = async () => {
+    if (!editingItem) return;
+    if (!editForm.product_name.trim()) { toast("Product name is required", "error"); return; }
+    const res = await fetch("/api/stock", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: editingItem.id, product_name: editForm.product_name.trim(), category: editForm.category }),
+    });
+    if (res.ok) {
+      toast("Product updated");
+      setEditingItem(null);
+      load();
+    } else {
+      toast("Failed to update product", "error");
+    }
+  };
+
   return (
     <div className="space-y-5">
+      {/* Edit product modal */}
+      {editingItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-sm p-5">
+            <h3 className="font-heading text-base font-semibold text-charcoal mb-4">Edit Product</h3>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Product Name</label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={editForm.product_name}
+                  onChange={(e) => setEditForm((f) => ({ ...f, product_name: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:border-gold outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Category</label>
+                <select
+                  value={editForm.category}
+                  onChange={(e) => setEditForm((f) => ({ ...f, category: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:border-gold outline-none bg-white"
+                >
+                  {STOCK_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+            </div>
+            <div className="flex gap-2 mt-4">
+              <button onClick={saveEdit} className="flex-1 py-2 bg-gold text-white rounded-lg text-sm font-medium hover:bg-gold/90">
+                Save
+              </button>
+              <button onClick={() => setEditingItem(null)} className="flex-1 py-2 text-sm text-gray-500 border border-gray-200 rounded-lg hover:bg-gray-50">
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ConfirmDialog
         open={!!deletingItem}
         title="Delete Product"
@@ -367,6 +432,12 @@ export default function StockPage() {
                       <td className="px-5 py-3.5">
                         <div className="flex gap-1">
                           <button
+                            onClick={() => openEdit(item)}
+                            className="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded hover:bg-gray-200 font-medium"
+                          >
+                            Edit
+                          </button>
+                          <button
                             onClick={() => { setRestockingId(item.id); setRestockQty(""); }}
                             className="text-xs bg-blue-50 text-blue-600 px-2 py-1 rounded hover:bg-blue-100 font-medium"
                           >
@@ -403,32 +474,43 @@ export default function StockPage() {
             const isLow = item.quantity <= item.min_threshold;
             return (
               <div key={item.id} className={`bg-white rounded-xl border shadow-sm p-4 ${isLow ? "border-red-200" : "border-gray-100"}`}>
-                <div className="flex items-start justify-between gap-2 mb-3">
-                  <div className="min-w-0">
+                <div className="flex items-start justify-between gap-2 mb-2">
+                  <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-charcoal">{item.product_name}</p>
                     <p className="text-xs text-gray-400 mt-0.5">{item.category}</p>
                   </div>
-                  <span className={`flex-shrink-0 text-[10px] font-medium px-2 py-0.5 rounded-full ${isLow ? "bg-red-100 text-red-700" : "bg-green-100 text-green-700"}`}>
-                    {isLow ? "Low Stock" : "In Stock"}
-                  </span>
+                  <div className="flex items-center gap-1.5 flex-shrink-0">
+                    <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${isLow ? "bg-red-100 text-red-700" : "bg-green-100 text-green-700"}`}>
+                      {isLow ? "Low" : "OK"}
+                    </span>
+                    <button
+                      onClick={() => openEdit(item)}
+                      title="Edit name/category"
+                      className="w-6 h-6 rounded bg-gray-100 text-gray-500 hover:bg-gray-200 flex items-center justify-center"
+                    >
+                      <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                      </svg>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Quantity row */}
                 <div className="flex items-center gap-3 mb-3">
-                  <div className="flex items-center gap-2 bg-gray-50 rounded-lg px-3 py-2 flex-1">
+                  <div className="flex items-center gap-1.5">
                     <span className="text-xs text-gray-500">Qty:</span>
                     <button
                       onClick={() => quickMinus(item)}
                       disabled={item.quantity <= 0}
-                      className="w-6 h-6 rounded bg-white border border-gray-200 text-gray-600 hover:bg-red-50 hover:border-red-200 hover:text-red-600 flex items-center justify-center text-sm font-bold disabled:opacity-30 shadow-sm"
+                      className="w-6 h-6 rounded bg-gray-100 text-gray-600 hover:bg-red-100 hover:text-red-600 flex items-center justify-center text-sm font-bold disabled:opacity-30 transition-colors"
                     >
                       −
                     </button>
-                    <span className={`font-bold text-base min-w-[2rem] text-center ${isLow ? "text-red-600" : "text-charcoal"}`}>
+                    <span className={`font-semibold text-sm w-7 text-center ${isLow ? "text-red-600" : "text-charcoal"}`}>
                       {item.quantity}
                     </span>
                   </div>
-                  <div className="text-xs text-gray-400">
+                  <div className="text-xs text-gray-400 ml-1">
                     Min: <button
                       onClick={() => { setEditThreshId(item.id); setEditThreshVal(String(item.min_threshold)); }}
                       className="text-gray-600 hover:text-gold underline"
@@ -476,7 +558,7 @@ export default function StockPage() {
                     </button>
                     <button
                       onClick={() => setDeletingItem(item)}
-                      className="px-4 py-2 bg-red-50 text-red-500 text-xs rounded-lg hover:bg-red-100"
+                      className="px-3 py-2 bg-red-50 text-red-500 text-xs rounded-lg hover:bg-red-100"
                     >
                       Delete
                     </button>
