@@ -9,6 +9,9 @@ const PUBLIC_ROUTES: { path: string; methods: string[] }[] = [
   { path: "/admin/login",  methods: ["GET"] },
 ];
 
+// Routes accessible with a customer token (not admin token)
+const CUSTOMER_ROUTES = ["/api/account/"];
+
 async function verifyToken(token: string): Promise<boolean> {
   const secret = process.env.JWT_SECRET ?? "dev-secret-change-me";
 
@@ -45,7 +48,7 @@ export async function middleware(req: NextRequest) {
   const method = req.method;
 
   // Allow public routes through immediately
-  if (PUBLIC_ROUTES.some((r) => r.path === pathname && r.methods.includes(method))) {
+  if (PUBLIC_ROUTES.some((r) => pathname.startsWith(r.path) && r.methods.includes(method))) {
     return NextResponse.next();
   }
 
@@ -53,6 +56,11 @@ export async function middleware(req: NextRequest) {
   const isAdminPage = pathname.startsWith("/admin/");
   const isApi = pathname.startsWith("/api/");
   if (!isAdminPage && !isApi) return NextResponse.next();
+
+  // Customer routes only need a customer_token (verified in the route handler)
+  if (CUSTOMER_ROUTES.some((p) => pathname.startsWith(p))) {
+    return NextResponse.next();
+  }
 
   const token = req.cookies.get("admin_token")?.value;
   const valid = token ? await verifyToken(token) : false;
