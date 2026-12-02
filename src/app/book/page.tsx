@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 
@@ -29,35 +29,47 @@ interface Deal {
   active: boolean;
 }
 
+interface Slot {
+  id: number;
+  selectedServices: Record<number, number>;
+  date: string;
+  time: string;
+  activeCategory: string;
+  searchQuery: string;
+}
+
+function newSlot(id: number): Slot {
+  return { id, selectedServices: {}, date: "", time: "", activeCategory: "All", searchQuery: "" };
+}
+
+function getTimeSlots(dateStr: string): string[] {
+  const allSlots = [
+    "11:30 AM",
+    "12:00 PM", "12:30 PM", "1:00 PM", "1:30 PM",
+    "2:00 PM", "2:30 PM", "3:00 PM", "3:30 PM",
+    "4:00 PM", "4:30 PM", "5:00 PM", "5:30 PM",
+    "6:00 PM", "6:30 PM", "7:00 PM", "7:30 PM",
+  ];
+  if (!dateStr) return allSlots.slice(0, -1);
+  const day = new Date(dateStr + "T00:00:00").getDay();
+  return [2, 3, 4, 6].includes(day) ? allSlots : allSlots.slice(0, -1);
+}
+
+const CATEGORY_ORDER = [
+  "Hair Cut", "Hair Treatment", "Hair Colour", "Facials", "Cleansing", "Polisher",
+  "Body Waxing", "Face Waxing", "Threading", "Manicure & Pedicure", "Makeup", "Kids",
+  "Massage", "Mehndi", "Assistant Bridal", "Signature Bridal", "Bridal",
+];
+
 export default function BookPage() {
   const [services, setServices] = useState<Service[]>([]);
   const [deals, setDeals] = useState<Deal[]>([]);
-  const [selectedServices, setSelectedServices] = useState<Record<number, number>>({});
-  const [activeCategory, setActiveCategory] = useState<string>("All");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [form, setForm] = useState({
-    name: "",
-    phone: "",
-    date: "",
-    time: "",
-    notes: "",
-  });
+  const [slots, setSlots] = useState<Slot[]>([newSlot(1)]);
+  const [contact, setContact] = useState({ name: "", phone: "", notes: "" });
   const [submitted, setSubmitted] = useState(false);
+  const [submittedCount, setSubmittedCount] = useState(0);
   const [loading, setLoading] = useState(false);
-
-  function getTimeSlots(dateStr: string): string[] {
-    const allSlots = [
-      "11:30 AM",
-      "12:00 PM", "12:30 PM", "1:00 PM", "1:30 PM",
-      "2:00 PM", "2:30 PM", "3:00 PM", "3:30 PM",
-      "4:00 PM", "4:30 PM", "5:00 PM", "5:30 PM",
-      "6:00 PM", "6:30 PM", "7:00 PM", "7:30 PM",
-    ];
-    if (!dateStr) return allSlots.slice(0, -1); // default: up to 7:00 PM
-    const day = new Date(dateStr + "T00:00:00").getDay(); // 0=Sun,1=Mon,...6=Sat
-    const closesAt730 = [2, 3, 4, 6].includes(day); // Tue, Wed, Thu, Sat
-    return closesAt730 ? allSlots : allSlots.slice(0, -1);
-  }
+  const nextId = useRef(2);
 
   useEffect(() => {
     fetch("/api/services")
@@ -68,86 +80,92 @@ export default function BookPage() {
       .then((data) => setDeals(Array.isArray(data) ? data : []));
   }, []);
 
-  const CATEGORY_ORDER = [
-    "Hair Cut", "Hair Treatment", "Hair Colour", "Facials", "Cleansing", "Polisher",
-    "Body Waxing", "Face Waxing", "Threading", "Manicure & Pedicure", "Makeup", "Kids",
-    "Massage", "Mehndi", "Assistant Bridal", "Signature Bridal", "Bridal",
-  ];
+  const updateSlot = (id: number, patch: Partial<Slot>) =>
+    setSlots((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
 
-  // Group deals by collection
+  const addSlot = () => {
+    const id = nextId.current++;
+    setSlots((prev) => [...prev, newSlot(id)]);
+  };
+
+  const removeSlot = (id: number) =>
+    setSlots((prev) => prev.filter((s) => s.id !== id));
+
+  const addService = (slotId: number, serviceId: number) =>
+    updateSlot(slotId, {
+      selectedServices: {
+        ...slots.find((s) => s.id === slotId)!.selectedServices,
+        [serviceId]: (slots.find((s) => s.id === slotId)!.selectedServices[serviceId] || 0) + 1,
+      },
+    });
+
+  const removeOne = (slotId: number, serviceId: number) => {
+    const slot = slots.find((s) => s.id === slotId)!;
+    const qty = slot.selectedServices[serviceId] || 0;
+    if (qty <= 1) {
+      const next = { ...slot.selectedServices };
+      delete next[serviceId];
+      updateSlot(slotId, { selectedServices: next });
+    } else {
+      updateSlot(slotId, { selectedServices: { ...slot.selectedServices, [serviceId]: qty - 1 } });
+    }
+  };
+
+  const today = new Date().toISOString().split("T")[0];
+
   const dealCollections = Array.from(new Set(deals.map((d) => d.collection)));
   const getDealCollectionColor = (name: string) => deals.find((d) => d.collection === name)?.color ?? "#C9A84C";
-  const isDealCollection = dealCollections.includes(activeCategory);
 
-  const allCats = Array.from(new Set(services.map((s) => s.category)));
-  const otherCats = allCats
+  const allCats = Array.from(new Set(services.map((s) => s.category)))
     .filter((c) => c !== "October Deals")
     .sort((a, b) => {
       const ai = CATEGORY_ORDER.indexOf(a);
       const bi = CATEGORY_ORDER.indexOf(b);
       return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
     });
-  const categories = ["All", ...otherCats];
-
-  const isSearching = searchQuery.trim().length > 0;
-  const filteredServices = isSearching
-    ? services.filter((s) =>
-        s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        s.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (s.description ?? "").toLowerCase().includes(searchQuery.toLowerCase())
-      )
-    : activeCategory === "All"
-    ? services
-    : services.filter((s) => s.category === activeCategory);
-
-  const addService = (id: number) => {
-    setSelectedServices((prev) => ({ ...prev, [id]: (prev[id] || 0) + 1 }));
-  };
-
-  const removeOne = (id: number) => {
-    setSelectedServices((prev) => {
-      const qty = prev[id] || 0;
-      if (qty <= 1) {
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      }
-      return { ...prev, [id]: qty - 1 };
-    });
-  };
-
-  const selectedDetails = Object.entries(selectedServices)
-    .map(([id, qty]) => {
-      const svc = services.find((s) => s.id === Number(id));
-      return svc ? { ...svc, qty } : null;
-    })
-    .filter(Boolean) as (Service & { qty: number })[];
-
-  const totalPrice = selectedDetails.reduce((sum, s) => sum + s.price * s.qty, 0);
+  const categories = ["All", ...allCats];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const serviceIds = Object.entries(selectedServices).flatMap(([id, qty]) =>
-      Array(qty).fill(Number(id))
-    );
-    if (serviceIds.length === 0) return;
+    for (const slot of slots) {
+      if (Object.keys(slot.selectedServices).length === 0) {
+        alert("Please select at least one service for each appointment.");
+        return;
+      }
+      if (!slot.date || !slot.time) {
+        alert("Please pick a date and time for each appointment.");
+        return;
+      }
+    }
     setLoading(true);
     try {
-      const res = await fetch("/api/bookings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...form,
-          service_ids: serviceIds,
-        }),
-      });
-      if (res.ok) {
+      const results = await Promise.all(
+        slots.map((slot) => {
+          const serviceIds = Object.entries(slot.selectedServices).flatMap(([id, qty]) =>
+            Array(qty).fill(Number(id))
+          );
+          return fetch("/api/bookings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: contact.name,
+              phone: contact.phone,
+              notes: contact.notes,
+              date: slot.date,
+              time: slot.time,
+              service_ids: serviceIds,
+            }),
+          });
+        })
+      );
+      if (results.every((r) => r.ok)) {
+        setSubmittedCount(slots.length);
         setSubmitted(true);
-        setForm({ name: "", phone: "", date: "", time: "", notes: "" });
-        setSelectedServices({});
+        setContact({ name: "", phone: "", notes: "" });
+        setSlots([newSlot(1)]);
+        nextId.current = 2;
       } else {
-        const err = await res.json().catch(() => ({}));
-        alert(err.error || "Booking failed. Please try again or contact us via WhatsApp.");
+        alert("Some bookings failed. Please try again or contact us via WhatsApp.");
       }
     } catch {
       alert("Something went wrong. Please try again.");
@@ -156,7 +174,16 @@ export default function BookPage() {
     }
   };
 
-  const today = new Date().toISOString().split("T")[0];
+  const totalServices = slots.reduce(
+    (n, s) => n + Object.values(s.selectedServices).reduce((a, b) => a + b, 0),
+    0
+  );
+  const grandTotal = slots.reduce((sum, slot) => {
+    return sum + Object.entries(slot.selectedServices).reduce((s, [id, qty]) => {
+      const svc = services.find((sv) => sv.id === Number(id));
+      return s + (svc ? svc.price * qty : 0);
+    }, 0);
+  }, 0);
 
   return (
     <>
@@ -176,7 +203,6 @@ export default function BookPage() {
         </div>
       </section>
 
-
       <section className="py-16 px-4 bg-cream">
         <div className="max-w-4xl mx-auto">
           {submitted ? (
@@ -187,10 +213,10 @@ export default function BookPage() {
                 </svg>
               </div>
               <h2 className="text-2xl font-heading font-bold text-charcoal mb-2">
-                Request Received!
+                {submittedCount > 1 ? `${submittedCount} Appointments Received!` : "Request Received!"}
               </h2>
               <p className="text-gray-500 mb-6">
-                We&apos;ll WhatsApp you shortly to confirm your appointment.
+                We&apos;ll WhatsApp you shortly to confirm your appointment{submittedCount > 1 ? "s" : ""}.
               </p>
               <button onClick={() => setSubmitted(false)} className="btn-gold">
                 Book Another
@@ -198,292 +224,32 @@ export default function BookPage() {
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-8">
-              {/* Step 1: Select Services */}
+
+              {/* Step 1: Your Details */}
               <div className="card">
                 <div className="flex items-center gap-3 mb-6">
-                  <span className="w-8 h-8 bg-gold text-white rounded-full flex items-center justify-center text-sm font-bold">
-                    1
-                  </span>
-                  <h2 className="text-xl font-heading font-bold text-charcoal">
-                    Choose Your Services
-                  </h2>
+                  <span className="w-8 h-8 bg-gold text-white rounded-full flex items-center justify-center text-sm font-bold">1</span>
+                  <h2 className="text-xl font-heading font-bold text-charcoal">Your Details</h2>
                 </div>
-
-                {/* Search */}
-                <div className="relative mb-4">
-                  <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gold/60 pointer-events-none" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                    <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
-                  </svg>
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search services…"
-                    className="w-full pl-9 pr-9 py-2.5 rounded-full border border-gray-200 bg-gray-50 text-charcoal text-sm placeholder-gray-400 focus:outline-none focus:border-gold focus:ring-1 focus:ring-gold/30 transition-all"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery("")}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-charcoal transition-colors"
-                    >
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                        <path d="M18 6 6 18M6 6l12 12"/>
-                      </svg>
-                    </button>
-                  )}
-                </div>
-
-                {/* Category Tabs — hidden while searching */}
-                {!isSearching && (
-                  <div className="flex flex-wrap gap-2 mb-6">
-                    {/* Deal collection tabs */}
-                    {dealCollections.map((col) => {
-                      const color = getDealCollectionColor(col);
-                      const isActive = activeCategory === col;
-                      return (
-                        <button
-                          key={col}
-                          type="button"
-                          onClick={() => setActiveCategory(col)}
-                          className={`px-4 py-2 rounded-full text-sm font-medium transition-all text-white ${isActive ? "shadow-lg ring-2 ring-white ring-offset-1" : "opacity-85 hover:opacity-100"}`}
-                          style={{ backgroundColor: color }}
-                        >
-                          ✦ {col}
-                        </button>
-                      );
-                    })}
-                    {/* Regular category tabs */}
-                    {categories.map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setActiveCategory(cat)}
-                        className={`px-4 py-2 rounded-full text-sm font-medium transition-all ${
-                          activeCategory === cat
-                            ? "bg-gold text-white shadow-md"
-                            : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                        }`}
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {/* Deal cards — shown when a deal collection tab is active */}
-                {!isSearching && isDealCollection && (
-                  <div className="space-y-3 mb-2">
-                    {deals.filter((d) => d.collection === activeCategory).map((deal) => {
-                      const allAdded = deal.service_ids.every((id) => (selectedServices[id] ?? 0) > 0);
-                      return (
-                        <div key={deal.id} className={`rounded-xl border p-4 transition-all ${allAdded ? "border-gold bg-gold/5" : "border-gray-100 bg-white"}`}>
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="flex-1 min-w-0">
-                              <p className="font-semibold text-charcoal">{deal.name}</p>
-                              {deal.services.length > 0 && (
-                                <ul className="mt-1.5 space-y-0.5">
-                                  {deal.services.map((s, i) => (
-                                    <li key={i} className="flex items-start gap-1.5 text-xs text-gray-500">
-                                      <span className="text-gold flex-shrink-0 mt-px">✓</span>
-                                      {s.name}
-                                    </li>
-                                  ))}
-                                </ul>
-                              )}
-                              <div className="flex items-center gap-3 mt-3">
-                                {deal.original_price > 0 && deal.final_price !== deal.original_price && (
-                                  <span className="text-sm text-gray-400 line-through">Rs. {deal.original_price.toLocaleString()}</span>
-                                )}
-                                <span className="text-gold font-bold">Rs. {deal.final_price.toLocaleString()}</span>
-                                {deal.discount_percent !== null && (
-                                  <span className="text-xs font-medium text-green-700 bg-green-50 px-2 py-0.5 rounded-full">
-                                    {deal.discount_percent}% off
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                deal.service_ids.forEach((id) => {
-                                  if (!(selectedServices[id] ?? 0)) {
-                                    setSelectedServices((prev) => ({ ...prev, [id]: 1 }));
-                                  }
-                                });
-                              }}
-                              className={`flex-shrink-0 px-4 py-2 rounded-lg text-sm font-medium transition-all ${allAdded ? "bg-gold text-white" : "border-2 border-gold text-gold hover:bg-gold hover:text-white"}`}
-                            >
-                              {allAdded ? "Added ✓" : "Add Deal"}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Service Cards — hidden when a deal collection tab is active */}
-                {isSearching && filteredServices.length === 0 && (
-                  <p className="text-center text-gray-400 py-6 text-sm">No services found for &ldquo;{searchQuery}&rdquo;</p>
-                )}
-                {(!isDealCollection || isSearching) && <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {filteredServices.map((service) => {
-                    const qty = selectedServices[service.id] || 0;
-                    const isSelected = qty > 0;
-                    return (
-                      <div
-                        key={service.id}
-                        className={`relative text-left p-4 rounded-lg border transition-all ${
-                          isSelected
-                            ? "border-gold bg-gold/5 shadow-sm"
-                            : "border-gray-100 bg-white hover:border-gold/30"
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div
-                            className="flex-1 min-w-0 cursor-pointer"
-                            onClick={() => addService(service.id)}
-                          >
-                            <p className={`font-medium text-sm ${isSelected ? "text-charcoal" : "text-gray-700"}`}>
-                              {service.name}
-                            </p>
-                            {service.description && (
-                              <ul className="mt-1.5 space-y-0.5">
-                                {service.description.split(" · ").map((item) => (
-                                  <li key={item} className="flex items-start gap-1.5 text-xs text-gray-500">
-                                    <span className="text-gold flex-shrink-0 mt-px">✓</span>
-                                    {item}
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                            <div className="flex items-center gap-3 mt-2">
-                              <span className="text-gold font-semibold text-sm">
-                                Rs. {service.price.toLocaleString()}{service.price_max ? ` – ${service.price_max.toLocaleString()}` : ""}
-                              </span>
-                              {service.duration > 0 && (
-                                <span className="text-xs text-gray-400">
-                                  {service.duration_max ? `${service.duration}–${service.duration_max}` : service.duration} min
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          {isSelected ? (
-                            <div className="flex items-center gap-1 flex-shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => removeOne(service.id)}
-                                className="w-7 h-7 rounded-full border border-gold text-gold flex items-center justify-center text-lg leading-none hover:bg-gold hover:text-white transition-colors"
-                              >
-                                −
-                              </button>
-                              <span className="w-6 text-center text-sm font-bold text-charcoal tabular-nums">
-                                {qty}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => addService(service.id)}
-                                className="w-7 h-7 rounded-full bg-gold text-white flex items-center justify-center text-lg leading-none hover:bg-gold/80 transition-colors"
-                              >
-                                +
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => addService(service.id)}
-                              className="w-7 h-7 rounded-full border-2 border-gray-300 flex items-center justify-center flex-shrink-0 text-gray-300 hover:border-gold hover:text-gold transition-colors text-xl leading-none"
-                            >
-                              +
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>}
-
-                {/* Selected Summary */}
-                {selectedDetails.length > 0 && (
-                  <div className="mt-6 p-4 bg-gold/5 border border-gold/20 rounded-lg">
-                    <div className="flex items-center justify-between mb-3">
-                      <p className="text-sm font-medium text-charcoal">
-                        {selectedDetails.reduce((n, s) => n + s.qty, 0)} service{selectedDetails.reduce((n, s) => n + s.qty, 0) !== 1 ? "s" : ""} selected
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedServices({})}
-                        className="text-xs text-gray-400 hover:text-red-500 transition-colors"
-                      >
-                        Clear all
-                      </button>
-                    </div>
-                    <div className="space-y-1.5">
-                      {selectedDetails.map((s) => (
-                        <div key={s.id} className="flex items-center justify-between text-sm gap-2">
-                          <span className="text-gray-600 flex-1 min-w-0 truncate">
-                            {s.name}{s.qty > 1 && <span className="ml-1 text-gold font-medium">×{s.qty}</span>}
-                          </span>
-                          <div className="flex items-center gap-2 flex-shrink-0">
-                            <span className="text-gray-500">Rs. {(s.price * s.qty).toLocaleString()}</span>
-                            <button
-                              type="button"
-                              onClick={() => removeOne(s.id)}
-                              className="w-5 h-5 rounded-full bg-gray-200 hover:bg-red-100 hover:text-red-500 flex items-center justify-center text-gray-400 transition-colors"
-                              aria-label={`Remove one ${s.name}`}
-                            >
-                              ×
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="mt-3 pt-3 border-t border-gold/20 flex items-center justify-between">
-                      <div>
-                        <p className="text-sm font-bold text-charcoal">
-                          Total: Rs. {totalPrice.toLocaleString()}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Step 2: Your Details */}
-              <div className="card">
-                <div className="flex items-center gap-3 mb-6">
-                  <span className="w-8 h-8 bg-gold text-white rounded-full flex items-center justify-center text-sm font-bold">
-                    2
-                  </span>
-                  <h2 className="text-xl font-heading font-bold text-charcoal">
-                    Your Details
-                  </h2>
-                </div>
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-medium text-charcoal mb-2">
-                      Full Name *
-                    </label>
+                    <label className="block text-sm font-medium text-charcoal mb-2">Full Name *</label>
                     <input
                       type="text"
                       required
-                      value={form.name}
-                      onChange={(e) => setForm({ ...form, name: e.target.value })}
+                      value={contact.name}
+                      onChange={(e) => setContact({ ...contact, name: e.target.value })}
                       className="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-gold focus:ring-2 focus:ring-gold/20 outline-none transition-all bg-white"
                       placeholder="Enter your name"
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-charcoal mb-2">
-                      Phone Number *
-                    </label>
+                    <label className="block text-sm font-medium text-charcoal mb-2">Phone Number *</label>
                     <input
                       type="tel"
                       required
-                      value={form.phone}
-                      onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                      value={contact.phone}
+                      onChange={(e) => setContact({ ...contact, phone: e.target.value })}
                       className="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-gold focus:ring-2 focus:ring-gold/20 outline-none transition-all bg-white"
                       placeholder="+92 300 1234567"
                     />
@@ -491,65 +257,347 @@ export default function BookPage() {
                 </div>
               </div>
 
-              {/* Step 3: Date & Time */}
-              <div className="card">
-                <div className="flex items-center gap-3 mb-6">
-                  <span className="w-8 h-8 bg-gold text-white rounded-full flex items-center justify-center text-sm font-bold">
-                    3
-                  </span>
-                  <h2 className="text-xl font-heading font-bold text-charcoal">
-                    Pick Date & Time
-                  </h2>
+              {/* Step 2: Appointments */}
+              <div>
+                <div className="flex items-center gap-3 mb-4">
+                  <span className="w-8 h-8 bg-gold text-white rounded-full flex items-center justify-center text-sm font-bold">2</span>
+                  <h2 className="text-xl font-heading font-bold text-charcoal">Your Appointments</h2>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-charcoal mb-2">
-                      Preferred Date *
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      min={today}
-                      value={form.date}
-                      onChange={(e) => {
-                        const newDate = e.target.value;
-                        const slots = getTimeSlots(newDate);
-                        setForm({ ...form, date: newDate, time: slots.includes(form.time) ? form.time : "" });
-                      }}
-                      className="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-gold focus:ring-2 focus:ring-gold/20 outline-none transition-all bg-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-charcoal mb-2">
-                      Preferred Time *
-                    </label>
-                    <select
-                      required
-                      value={form.time}
-                      onChange={(e) => setForm({ ...form, time: e.target.value })}
-                      className="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-gold focus:ring-2 focus:ring-gold/20 outline-none transition-all bg-white"
-                    >
-                      <option value="">Select time...</option>
-                      {getTimeSlots(form.date).map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                <div className="space-y-6">
+                  {slots.map((slot, index) => {
+                    const isSearching = slot.searchQuery.trim().length > 0;
+                    const isDealCollection = dealCollections.includes(slot.activeCategory);
+
+                    const filteredServices = isSearching
+                      ? services.filter((s) =>
+                          s.name.toLowerCase().includes(slot.searchQuery.toLowerCase()) ||
+                          s.category.toLowerCase().includes(slot.searchQuery.toLowerCase()) ||
+                          (s.description ?? "").toLowerCase().includes(slot.searchQuery.toLowerCase())
+                        )
+                      : slot.activeCategory === "All"
+                      ? services
+                      : services.filter((s) => s.category === slot.activeCategory);
+
+                    const selectedDetails = Object.entries(slot.selectedServices)
+                      .map(([id, qty]) => {
+                        const svc = services.find((s) => s.id === Number(id));
+                        return svc ? { ...svc, qty } : null;
+                      })
+                      .filter(Boolean) as (Service & { qty: number })[];
+
+                    const slotTotal = selectedDetails.reduce((s, sv) => s + sv.price * sv.qty, 0);
+
+                    return (
+                      <div key={slot.id} className="card border-2 border-gold/20">
+                        {/* Slot header */}
+                        <div className="flex items-center justify-between mb-5">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold uppercase tracking-wider text-gold">
+                              Appointment {slots.length > 1 ? index + 1 : ""}
+                            </span>
+                          </div>
+                          {slots.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => removeSlot(slot.id)}
+                              className="text-xs text-gray-400 hover:text-red-500 flex items-center gap-1 transition-colors"
+                            >
+                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                                <path d="M18 6 6 18M6 6l12 12"/>
+                              </svg>
+                              Remove
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Service selection */}
+                        <div className="mb-5">
+                          <p className="text-sm font-medium text-charcoal mb-3">Choose Services</p>
+
+                          {/* Search */}
+                          <div className="relative mb-3">
+                            <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gold/60 pointer-events-none" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+                            </svg>
+                            <input
+                              type="text"
+                              value={slot.searchQuery}
+                              onChange={(e) => updateSlot(slot.id, { searchQuery: e.target.value })}
+                              placeholder="Search services…"
+                              className="w-full pl-9 pr-9 py-2.5 rounded-full border border-gray-200 bg-gray-50 text-charcoal text-sm placeholder-gray-400 focus:outline-none focus:border-gold focus:ring-1 focus:ring-gold/30 transition-all"
+                            />
+                            {slot.searchQuery && (
+                              <button
+                                type="button"
+                                onClick={() => updateSlot(slot.id, { searchQuery: "" })}
+                                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-charcoal"
+                              >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                  <path d="M18 6 6 18M6 6l12 12"/>
+                                </svg>
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Category Tabs */}
+                          {!isSearching && (
+                            <div className="flex flex-wrap gap-2 mb-4">
+                              {dealCollections.map((col) => {
+                                const color = getDealCollectionColor(col);
+                                const isActive = slot.activeCategory === col;
+                                return (
+                                  <button
+                                    key={col}
+                                    type="button"
+                                    onClick={() => updateSlot(slot.id, { activeCategory: col })}
+                                    className={`px-4 py-2 rounded-full text-sm font-medium transition-all text-white ${isActive ? "shadow-lg ring-2 ring-white ring-offset-1" : "opacity-85 hover:opacity-100"}`}
+                                    style={{ backgroundColor: color }}
+                                  >
+                                    ✦ {col}
+                                  </button>
+                                );
+                              })}
+                              {categories.map((cat) => (
+                                <button
+                                  key={cat}
+                                  type="button"
+                                  onClick={() => updateSlot(slot.id, { activeCategory: cat })}
+                                  className={`px-4 py-2 rounded-full text-sm font-medium transition-all ${
+                                    slot.activeCategory === cat
+                                      ? "bg-gold text-white shadow-md"
+                                      : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                                  }`}
+                                >
+                                  {cat}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Deal cards */}
+                          {!isSearching && isDealCollection && (
+                            <div className="space-y-3 mb-2">
+                              {deals.filter((d) => d.collection === slot.activeCategory).map((deal) => {
+                                const allAdded = deal.service_ids.every((id) => (slot.selectedServices[id] ?? 0) > 0);
+                                return (
+                                  <div key={deal.id} className={`rounded-xl border p-4 transition-all ${allAdded ? "border-gold bg-gold/5" : "border-gray-100 bg-white"}`}>
+                                    <div className="flex items-start justify-between gap-3">
+                                      <div className="flex-1 min-w-0">
+                                        <p className="font-semibold text-charcoal">{deal.name}</p>
+                                        {deal.services.length > 0 && (
+                                          <ul className="mt-1.5 space-y-0.5">
+                                            {deal.services.map((s, i) => (
+                                              <li key={i} className="flex items-start gap-1.5 text-xs text-gray-500">
+                                                <span className="text-gold flex-shrink-0 mt-px">✓</span>
+                                                {s.name}
+                                              </li>
+                                            ))}
+                                          </ul>
+                                        )}
+                                        <div className="flex items-center gap-3 mt-3">
+                                          {deal.original_price > 0 && deal.final_price !== deal.original_price && (
+                                            <span className="text-sm text-gray-400 line-through">Rs. {deal.original_price.toLocaleString()}</span>
+                                          )}
+                                          <span className="text-gold font-bold">Rs. {deal.final_price.toLocaleString()}</span>
+                                          {deal.discount_percent !== null && (
+                                            <span className="text-xs font-medium text-green-700 bg-green-50 px-2 py-0.5 rounded-full">
+                                              {deal.discount_percent}% off
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          deal.service_ids.forEach((id) => {
+                                            if (!(slot.selectedServices[id] ?? 0)) {
+                                              updateSlot(slot.id, {
+                                                selectedServices: { ...slots.find((s) => s.id === slot.id)!.selectedServices, [id]: 1 },
+                                              });
+                                            }
+                                          });
+                                        }}
+                                        className={`flex-shrink-0 px-4 py-2 rounded-lg text-sm font-medium transition-all ${allAdded ? "bg-gold text-white" : "border-2 border-gold text-gold hover:bg-gold hover:text-white"}`}
+                                      >
+                                        {allAdded ? "Added ✓" : "Add Deal"}
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* Service cards */}
+                          {isSearching && filteredServices.length === 0 && (
+                            <p className="text-center text-gray-400 py-6 text-sm">No services found for &ldquo;{slot.searchQuery}&rdquo;</p>
+                          )}
+                          {(!isDealCollection || isSearching) && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              {filteredServices.map((service) => {
+                                const qty = slot.selectedServices[service.id] || 0;
+                                const isSelected = qty > 0;
+                                return (
+                                  <div
+                                    key={service.id}
+                                    className={`relative text-left p-4 rounded-lg border transition-all ${
+                                      isSelected ? "border-gold bg-gold/5 shadow-sm" : "border-gray-100 bg-white hover:border-gold/30"
+                                    }`}
+                                  >
+                                    <div className="flex items-start justify-between gap-3">
+                                      <div className="flex-1 min-w-0 cursor-pointer" onClick={() => addService(slot.id, service.id)}>
+                                        <p className={`font-medium text-sm ${isSelected ? "text-charcoal" : "text-gray-700"}`}>
+                                          {service.name}
+                                        </p>
+                                        {service.description && (
+                                          <ul className="mt-1.5 space-y-0.5">
+                                            {service.description.split(" · ").map((item) => (
+                                              <li key={item} className="flex items-start gap-1.5 text-xs text-gray-500">
+                                                <span className="text-gold flex-shrink-0 mt-px">✓</span>
+                                                {item}
+                                              </li>
+                                            ))}
+                                          </ul>
+                                        )}
+                                        <div className="flex items-center gap-3 mt-2">
+                                          <span className="text-gold font-semibold text-sm">
+                                            Rs. {service.price.toLocaleString()}{service.price_max ? ` – ${service.price_max.toLocaleString()}` : ""}
+                                          </span>
+                                          {service.duration > 0 && (
+                                            <span className="text-xs text-gray-400">
+                                              {service.duration_max ? `${service.duration}–${service.duration_max}` : service.duration} min
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                      {isSelected ? (
+                                        <div className="flex items-center gap-1 flex-shrink-0">
+                                          <button
+                                            type="button"
+                                            onClick={() => removeOne(slot.id, service.id)}
+                                            className="w-7 h-7 rounded-full border border-gold text-gold flex items-center justify-center text-lg leading-none hover:bg-gold hover:text-white transition-colors"
+                                          >−</button>
+                                          <span className="w-6 text-center text-sm font-bold text-charcoal tabular-nums">{qty}</span>
+                                          <button
+                                            type="button"
+                                            onClick={() => addService(slot.id, service.id)}
+                                            className="w-7 h-7 rounded-full bg-gold text-white flex items-center justify-center text-lg leading-none hover:bg-gold/80 transition-colors"
+                                          >+</button>
+                                        </div>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => addService(slot.id, service.id)}
+                                          className="w-7 h-7 rounded-full border-2 border-gray-300 flex items-center justify-center flex-shrink-0 text-gray-300 hover:border-gold hover:text-gold transition-colors text-xl leading-none"
+                                        >+</button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* Selected summary */}
+                          {selectedDetails.length > 0 && (
+                            <div className="mt-4 p-4 bg-gold/5 border border-gold/20 rounded-lg">
+                              <div className="flex items-center justify-between mb-2">
+                                <p className="text-sm font-medium text-charcoal">
+                                  {selectedDetails.reduce((n, s) => n + s.qty, 0)} service{selectedDetails.reduce((n, s) => n + s.qty, 0) !== 1 ? "s" : ""}
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() => updateSlot(slot.id, { selectedServices: {} })}
+                                  className="text-xs text-gray-400 hover:text-red-500 transition-colors"
+                                >
+                                  Clear
+                                </button>
+                              </div>
+                              <div className="space-y-1">
+                                {selectedDetails.map((s) => (
+                                  <div key={s.id} className="flex items-center justify-between text-sm gap-2">
+                                    <span className="text-gray-600 flex-1 min-w-0 truncate">
+                                      {s.name}{s.qty > 1 && <span className="ml-1 text-gold font-medium">×{s.qty}</span>}
+                                    </span>
+                                    <div className="flex items-center gap-2 flex-shrink-0">
+                                      <span className="text-gray-500">Rs. {(s.price * s.qty).toLocaleString()}</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => removeOne(slot.id, s.id)}
+                                        className="w-5 h-5 rounded-full bg-gray-200 hover:bg-red-100 hover:text-red-500 flex items-center justify-center text-gray-400 transition-colors"
+                                      >×</button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                              <div className="mt-2 pt-2 border-t border-gold/20">
+                                <p className="text-sm font-bold text-charcoal">Rs. {slotTotal.toLocaleString()}</p>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Date & Time */}
+                        <div>
+                          <p className="text-sm font-medium text-charcoal mb-3">Date &amp; Time</p>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                              <label className="block text-xs text-gray-500 mb-1.5">Preferred Date *</label>
+                              <input
+                                type="date"
+                                required
+                                min={today}
+                                value={slot.date}
+                                onChange={(e) => {
+                                  const newDate = e.target.value;
+                                  const slots2 = getTimeSlots(newDate);
+                                  updateSlot(slot.id, { date: newDate, time: slots2.includes(slot.time) ? slot.time : "" });
+                                }}
+                                className="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-gold focus:ring-2 focus:ring-gold/20 outline-none transition-all bg-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs text-gray-500 mb-1.5">Preferred Time *</label>
+                              <select
+                                required
+                                value={slot.time}
+                                onChange={(e) => updateSlot(slot.id, { time: e.target.value })}
+                                className="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-gold focus:ring-2 focus:ring-gold/20 outline-none transition-all bg-white"
+                              >
+                                <option value="">Select time...</option>
+                                {getTimeSlots(slot.date).map((t) => (
+                                  <option key={t} value={t}>{t}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
+
+                {/* Add another appointment */}
+                <button
+                  type="button"
+                  onClick={addSlot}
+                  className="mt-4 w-full py-3 border-2 border-dashed border-gold/40 text-gold rounded-xl text-sm font-medium hover:border-gold hover:bg-gold/5 transition-all flex items-center justify-center gap-2"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15"/>
+                  </svg>
+                  Add Another Appointment (different date)
+                </button>
               </div>
 
               {/* Notes + Submit */}
               <div className="card">
                 <div>
-                  <label className="block text-sm font-medium text-charcoal mb-2">
-                    Special Requests
-                  </label>
+                  <label className="block text-sm font-medium text-charcoal mb-2">Special Requests</label>
                   <textarea
-                    value={form.notes}
-                    onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                    value={contact.notes}
+                    onChange={(e) => setContact({ ...contact, notes: e.target.value })}
                     rows={3}
                     className="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-gold focus:ring-2 focus:ring-gold/20 outline-none transition-all bg-white resize-none"
                     placeholder="Any special requests or notes..."
@@ -558,17 +606,22 @@ export default function BookPage() {
 
                 <button
                   type="submit"
-                  disabled={loading || Object.keys(selectedServices).length === 0}
+                  disabled={loading || totalServices === 0}
                   className="btn-gold w-full text-base sm:text-lg py-4 mt-4 disabled:opacity-50"
                 >
                   {loading ? (
                     "Booking..."
-                  ) : Object.keys(selectedServices).length === 0 ? (
+                  ) : totalServices === 0 ? (
                     "Select at least one service"
+                  ) : slots.length > 1 ? (
+                    <>
+                      <span className="sm:hidden">Confirm {slots.length} Appointments — Rs. {grandTotal.toLocaleString()}</span>
+                      <span className="hidden sm:inline">Confirm {slots.length} Appointments — Rs. {grandTotal.toLocaleString()}</span>
+                    </>
                   ) : (
                     <>
-                      <span className="sm:hidden">Confirm — Rs. {totalPrice.toLocaleString()}</span>
-                      <span className="hidden sm:inline">Confirm Booking — Rs. {totalPrice.toLocaleString()}</span>
+                      <span className="sm:hidden">Confirm — Rs. {grandTotal.toLocaleString()}</span>
+                      <span className="hidden sm:inline">Confirm Booking — Rs. {grandTotal.toLocaleString()}</span>
                     </>
                   )}
                 </button>
