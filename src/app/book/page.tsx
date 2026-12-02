@@ -69,6 +69,7 @@ export default function BookPage() {
   const [submitted, setSubmitted] = useState(false);
   const [submittedCount, setSubmittedCount] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [loggedInName, setLoggedInName] = useState<string | null>(null);
   const nextId = useRef(2);
 
   useEffect(() => {
@@ -78,6 +79,15 @@ export default function BookPage() {
     fetch("/api/deals")
       .then((r) => r.json())
       .then((data) => setDeals(Array.isArray(data) ? data : []));
+    fetch("/api/auth/customer")
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.customer) {
+          setLoggedInName(data.customer.name);
+          setContact((c) => ({ ...c, name: data.customer.name, phone: data.customer.phone }));
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const updateSlot = (id: number, patch: Partial<Slot>) =>
@@ -224,6 +234,31 @@ export default function BookPage() {
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-8">
+
+              {/* Account prompt */}
+              {!loggedInName && (
+                <div className="bg-white rounded-xl border border-gold/20 p-4 flex items-center justify-between gap-4 flex-wrap">
+                  <p className="text-sm text-gray-500">
+                    Have an account? Sign in to auto-fill your details and track bookings.
+                  </p>
+                  <div className="flex gap-3 flex-shrink-0">
+                    <a href="/account/login" className="text-sm font-medium text-gold hover:underline">Sign in</a>
+                    <span className="text-gray-300">|</span>
+                    <a href="/account/register" className="text-sm font-medium text-charcoal hover:text-gold">Register</a>
+                  </div>
+                </div>
+              )}
+              {loggedInName && (
+                <div className="bg-green-50 border border-green-200 rounded-xl p-4 flex items-center gap-3">
+                  <svg className="w-4 h-4 text-green-600 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                  </svg>
+                  <p className="text-sm text-green-700">
+                    Signed in as <span className="font-medium">{loggedInName}</span> — details pre-filled.
+                    <a href="/account" className="ml-2 underline">View bookings</a>
+                  </p>
+                </div>
+              )}
 
               {/* Step 1: Your Details */}
               <div className="card">

@@ -5,10 +5,20 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 
+interface CustomerInfo { name: string; }
+
 export default function Navbar() {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [customer, setCustomer] = useState<CustomerInfo | null>(null);
   const pathname = usePathname();
+
+  useEffect(() => {
+    fetch("/api/auth/customer")
+      .then((r) => r.json())
+      .then((data) => setCustomer(data.customer ? { name: data.customer.name } : null))
+      .catch(() => {});
+  }, [pathname]);
 
   // Transparent navbar only on homepage hero
   const isHome = pathname === "/";
@@ -91,6 +101,28 @@ export default function Navbar() {
                 </Link>
               );
             })}
+            {customer ? (
+              <Link
+                href="/account"
+                className={`flex items-center gap-1.5 font-medium transition-colors duration-200 text-sm ${
+                  isTransparent ? "text-white/90 hover:text-gold" : "text-charcoal hover:text-gold"
+                }`}
+              >
+                <span className="w-6 h-6 rounded-full bg-gold text-white flex items-center justify-center text-xs font-bold">
+                  {customer.name.charAt(0).toUpperCase()}
+                </span>
+                {customer.name.split(" ")[0]}
+              </Link>
+            ) : (
+              <Link
+                href="/account/login"
+                className={`font-medium transition-colors duration-200 text-sm ${
+                  isTransparent ? "text-white/90 hover:text-gold" : "text-charcoal hover:text-gold"
+                }`}
+              >
+                Sign In
+              </Link>
+            )}
             <Link href="/book" className="btn-gold text-sm">
               Book Now
             </Link>
@@ -157,6 +189,26 @@ export default function Navbar() {
               );
             })}
             <div className="px-4 pt-2 flex flex-col gap-2">
+              {customer ? (
+                <Link
+                  href="/account"
+                  onClick={() => setOpen(false)}
+                  className="py-3 px-4 font-medium text-charcoal hover:text-gold hover:bg-cream transition-colors flex items-center gap-2"
+                >
+                  <span className="w-6 h-6 rounded-full bg-gold text-white flex items-center justify-center text-xs font-bold">
+                    {customer.name.charAt(0).toUpperCase()}
+                  </span>
+                  My Account
+                </Link>
+              ) : (
+                <Link
+                  href="/account/login"
+                  onClick={() => setOpen(false)}
+                  className="py-3 px-4 font-medium text-charcoal hover:text-gold hover:bg-cream transition-colors"
+                >
+                  Sign In
+                </Link>
+              )}
               <Link
                 href="/book"
                 onClick={() => setOpen(false)}
