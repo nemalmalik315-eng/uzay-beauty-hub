@@ -28,6 +28,7 @@ interface Customer {
   total_spent?: number;
   visit_count?: number;
   last_visit?: string | null;
+  has_account?: number; // 1 if registered, 0 if guest-only
 }
 
 interface CustomerDetail {
@@ -74,6 +75,7 @@ export default function CustomersPage() {
   const [editingCustomer, setEditingCustomer] = useState(false);
   const [editForm, setEditForm] = useState({ name: "", phone: "", email: "", surname: "", house_no: "", society: "", notes: "" });
   const [savingEdit, setSavingEdit] = useState(false);
+  const [accountFilter, setAccountFilter] = useState<"all" | "registered" | "guest">("all");
   const { toast } = useToast();
 
   const loadCustomers = async () => {
@@ -564,7 +566,43 @@ export default function CustomersPage() {
         </form>
       )}
 
-      <div className="text-sm text-gray-500 px-1">{customers.length} customer(s)</div>
+      {/* Account registration stat */}
+      {(() => {
+        const registered = customers.filter((c) => c.has_account === 1).length;
+        return (
+          <div className="bg-white rounded-lg border border-gray-100 shadow-sm p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-6">
+              <div>
+                <p className="text-xs text-gray-400 uppercase tracking-wide">Total Clients</p>
+                <p className="text-2xl font-heading font-bold text-charcoal">{customers.length}</p>
+              </div>
+              <div className="h-8 w-px bg-gray-100" />
+              <div>
+                <p className="text-xs text-gray-400 uppercase tracking-wide">Online Accounts</p>
+                <p className="text-2xl font-heading font-bold text-gold">{registered}</p>
+              </div>
+              <div>
+                <p className="text-xs text-gray-400 uppercase tracking-wide">Guest Only</p>
+                <p className="text-2xl font-heading font-bold text-gray-400">{customers.length - registered}</p>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              {(["all", "registered", "guest"] as const).map((f) => (
+                <button key={f} onClick={() => setAccountFilter(f)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all border ${accountFilter === f ? "bg-gold text-white border-gold" : "bg-white text-gray-500 border-gray-200 hover:border-gold/50"}`}>
+                  {f === "all" ? "All" : f === "registered" ? "Has Account" : "Guest Only"}
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+      {/* Filtered count */}
+      {accountFilter !== "all" && (
+        <div className="text-xs text-gray-400 px-1">
+          Showing {customers.filter((c) => accountFilter === "registered" ? c.has_account === 1 : c.has_account !== 1).length} of {customers.length}
+        </div>
+      )}
 
       {/* Customers — table (desktop) */}
       <div className="hidden md:block bg-white rounded-lg shadow-sm border border-gray-100 overflow-hidden">
@@ -575,6 +613,7 @@ export default function CustomersPage() {
                 <th className="px-6 py-3">#</th>
                 <th className="px-6 py-3">Name</th>
                 <th className="px-6 py-3">Phone</th>
+                <th className="px-6 py-3">Account</th>
                 <th className="px-6 py-3">Total Spent</th>
                 <th className="px-6 py-3">Visits</th>
                 <th className="px-6 py-3">Last Visit</th>
@@ -582,18 +621,25 @@ export default function CustomersPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-50">
-              {customers.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-gray-400">
-                    No customers found
-                  </td>
-                </tr>
-              ) : (
-                customers.map((c) => (
+              {(() => {
+                const visible = customers.filter((c) =>
+                  accountFilter === "all" ? true :
+                  accountFilter === "registered" ? c.has_account === 1 : c.has_account !== 1
+                );
+                if (visible.length === 0) return (
+                  <tr><td colSpan={8} className="px-6 py-12 text-center text-gray-400">No customers found</td></tr>
+                );
+                return visible.map((c) => (
                   <tr key={c.id} className="hover:bg-gray-50">
                     <td className="px-6 py-4 text-sm text-gray-400">{c.id}</td>
                     <td className="px-6 py-4 text-sm font-medium text-charcoal">{c.name}{c.surname ? ` ${c.surname}` : ""}</td>
                     <td className="px-6 py-4 text-sm text-gray-600">{c.phone}</td>
+                    <td className="px-6 py-4">
+                      {c.has_account === 1
+                        ? <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-gold/10 text-gold">Registered</span>
+                        : <span className="text-xs text-gray-400">Guest</span>
+                      }
+                    </td>
                     <td className="px-6 py-4 text-sm font-semibold text-green-600">
                       {c.total_spent ? `Rs. ${Number(c.total_spent).toLocaleString()}` : "—"}
                     </td>
@@ -605,25 +651,15 @@ export default function CustomersPage() {
                     </td>
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
-                        <button
-                          onClick={() => viewCustomer(c.id)}
-                          disabled={loadingDetail}
-                          className="text-xs text-gold hover:text-gold-dark font-medium"
-                        >
-                          View
-                        </button>
-                        <button
-                          onClick={() => viewCustomer(c.id, true)}
-                          disabled={loadingDetail}
-                          className="text-xs text-gray-400 hover:text-gray-600 font-medium"
-                        >
-                          Edit
-                        </button>
+                        <button onClick={() => viewCustomer(c.id)} disabled={loadingDetail}
+                          className="text-xs text-gold hover:text-gold-dark font-medium">View</button>
+                        <button onClick={() => viewCustomer(c.id, true)} disabled={loadingDetail}
+                          className="text-xs text-gray-400 hover:text-gray-600 font-medium">Edit</button>
                       </div>
                     </td>
                   </tr>
-                ))
-              )}
+                ));
+              })()}
             </tbody>
           </table>
         </div>
@@ -631,23 +667,26 @@ export default function CustomersPage() {
 
       {/* Customers — cards (mobile) */}
       <div className="md:hidden space-y-3">
-        {customers.length === 0 ? (
-          <div className="bg-white rounded-lg shadow-sm border border-gray-100 px-4 py-12 text-center text-gray-400 text-sm">
-            No customers found
-          </div>
-        ) : (
-          customers.map((c) => (
-            <div
-              key={c.id}
-              className="bg-white rounded-lg shadow-sm border border-gray-100 p-4"
-            >
+        {(() => {
+          const visible = customers.filter((c) =>
+            accountFilter === "all" ? true :
+            accountFilter === "registered" ? c.has_account === 1 : c.has_account !== 1
+          );
+          if (visible.length === 0) return (
+            <div className="bg-white rounded-lg shadow-sm border border-gray-100 px-4 py-12 text-center text-gray-400 text-sm">
+              No customers found
+            </div>
+          );
+          return visible.map((c) => (
+            <div key={c.id} className="bg-white rounded-lg shadow-sm border border-gray-100 p-4">
               <div className="flex items-start justify-between gap-3">
-                <button
-                  onClick={() => viewCustomer(c.id)}
-                  disabled={loadingDetail}
-                  className="min-w-0 flex-1 text-left"
-                >
-                  <p className="text-sm font-medium text-charcoal truncate">{c.name}{c.surname ? ` ${c.surname}` : ""}</p>
+                <button onClick={() => viewCustomer(c.id)} disabled={loadingDetail} className="min-w-0 flex-1 text-left">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-sm font-medium text-charcoal truncate">{c.name}{c.surname ? ` ${c.surname}` : ""}</p>
+                    {c.has_account === 1 && (
+                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-gold/10 text-gold">Registered</span>
+                    )}
+                  </div>
                   <p className="text-xs text-gray-500 mt-0.5">{c.phone}</p>
                   <div className="flex gap-3 mt-1.5">
                     {(c.total_spent ?? 0) > 0 && (
@@ -669,8 +708,8 @@ export default function CustomersPage() {
                 </div>
               </div>
             </div>
-          ))
-        )}
+          ));
+        })()}
       </div>
       </>)}
     </div>

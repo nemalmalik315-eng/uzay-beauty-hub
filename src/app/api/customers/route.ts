@@ -40,7 +40,8 @@ export async function GET(req: NextRequest) {
     SELECT c.*,
       COALESCE(SUM(b.total), 0) as total_spent,
       COUNT(DISTINCT DATE(b.created_at)) as visit_count,
-      MAX(DATE(b.created_at)) as last_visit
+      MAX(DATE(b.created_at)) as last_visit,
+      CASE WHEN c.password_hash IS NOT NULL THEN 1 ELSE 0 END as has_account
     FROM customers c
     LEFT JOIN billing b ON b.customer_id = c.id
     ${whereClause}
@@ -49,7 +50,10 @@ export async function GET(req: NextRequest) {
   `;
 
   const { rows } = await db.execute({ sql: query, args: params });
-  return NextResponse.json(rows);
+
+  // Strip password_hash before returning
+  const safe = (rows as Record<string, unknown>[]).map(({ password_hash: _ph, ...rest }) => rest);
+  return NextResponse.json(safe);
 }
 
 export async function POST(req: NextRequest) {
