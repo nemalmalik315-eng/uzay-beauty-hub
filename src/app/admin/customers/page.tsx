@@ -9,8 +9,10 @@ interface ReengagementClient {
   phone: string;
   lastVisit: string;
   daysSince: number;
+  daysOverdue: number;
   hasPattern: boolean;
   avgGapDays: number;
+  visitCount: number;
   commonService: string;
   message: string;
 }
@@ -190,7 +192,7 @@ export default function CustomersPage() {
           <div className="bg-orange-50 border border-orange-200 rounded-lg p-4">
             <p className="text-sm text-orange-800 font-medium">Smart Re-engagement</p>
             <p className="text-xs text-orange-600 mt-0.5">
-              Clients who visit regularly are flagged when overdue by their own rhythm. Irregular clients are flagged after 60 days.
+              Regular clients flagged when they exceed their own visit rhythm (30% grace). Irregular clients flagged after 45 days. Sorted by most overdue first.
             </p>
           </div>
 
@@ -210,18 +212,23 @@ export default function CustomersPage() {
                         <p className="text-sm font-semibold text-charcoal">{c.name}</p>
                         {c.hasPattern ? (
                           <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-blue-50 text-blue-600">
-                            Visits every ~{c.avgGapDays}d
+                            Every ~{c.avgGapDays}d
                           </span>
                         ) : (
                           <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">
-                            No pattern
+                            {c.visitCount} visit{c.visitCount !== 1 ? "s" : ""}
+                          </span>
+                        )}
+                        {c.daysOverdue > 0 && (
+                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-red-50 text-red-500">
+                            {c.daysOverdue}d overdue
                           </span>
                         )}
                       </div>
                       <p className="text-xs text-gray-500 mt-0.5">{c.phone}</p>
-                      <div className="flex gap-3 mt-1 text-xs text-gray-400">
-                        <span>Last visit: {new Date(c.lastVisit + "T00:00:00").toLocaleDateString("en-PK", { day: "numeric", month: "short" })}</span>
-                        <span className="text-orange-500 font-medium">{c.daysSince} days ago</span>
+                      <div className="flex gap-3 mt-1 text-xs text-gray-400 flex-wrap">
+                        <span>Last: {new Date(c.lastVisit + "T00:00:00").toLocaleDateString("en-PK", { day: "numeric", month: "short" })}</span>
+                        <span className="text-orange-500 font-medium">{c.daysSince}d ago</span>
                         {c.commonService && <span>Usually: {c.commonService}</span>}
                       </div>
                     </div>
